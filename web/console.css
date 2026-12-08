@@ -4,7 +4,7 @@
    font stack; numbers use a monospaced stack for scanability. */
 
 :root {
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --surface: #ffffff;
@@ -52,6 +52,12 @@
 
 * { box-sizing: border-box; }
 
+/* 防止任何溢出元素把整页撑宽，产生移动端可横向滑动的空白。 */
+html, body {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
 body {
   margin: 0;
   font-family: var(--font-sans);
@@ -69,9 +75,11 @@ h2 { font-size: 16px; }
 .muted { color: var(--text-secondary); }
 code { font-family: var(--font-mono); font-size: .92em; }
 
+/* 仅屏幕阅读器可见：固定定位在原点，避免 absolute + margin:-1px 在窄屏把文档撑宽。 */
 .sr-only {
-  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  position: fixed; top: 0; left: 0; width: 1px; height: 1px;
+  padding: 0; margin: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; border: 0;
 }
 
 [hidden] { display: none !important; }
@@ -197,7 +205,12 @@ code { font-family: var(--font-mono); font-size: .92em; }
   display: flex;
   flex-direction: column;
   gap: 28px;
+  min-width: 0; /* flex 子项默认 min-width:auto 会被宽表格撑破 */
 }
+
+/* flex 列中的每个区块都必须允许收缩到容器宽度，否则内部宽表格会把整页撑宽。 */
+.content > section,
+.content > p { min-width: 0; }
 
 .section-head {
   display: flex; align-items: center; justify-content: space-between;
@@ -223,17 +236,6 @@ code { font-family: var(--font-mono); font-size: .92em; }
 .stat-note { color: var(--text-tertiary); font-size: 12px; }
 
 /* --- Key table --------------------------------------------------------- */
-
-.new-key-panel {
-  background: var(--surface);
-  border: 1px solid var(--separator);
-  border-radius: 12px;
-  padding: 16px;
-  margin-bottom: 12px;
-  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px;
-}
-.field-inline { flex: 1 1 220px; }
-.new-key-actions { display: flex; gap: 8px; }
 
 .banner {
   background: var(--success-bg);
@@ -321,7 +323,8 @@ code { font-family: var(--font-mono); font-size: .92em; }
   box-shadow: var(--shadow);
 }
 .dialog p { color: var(--text-secondary); margin: 8px 0 20px; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.dialog .field { margin-bottom: 20px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 
 /* --- Responsive -------------------------------------------------------- */
 
@@ -330,6 +333,10 @@ code { font-family: var(--font-mono); font-size: .92em; }
   .content { padding: 20px 16px 40px; }
   .status-chip { display: none; }
   .key-table th, .key-table td { padding: 9px 10px; }
+  .banner { flex-direction: column; align-items: flex-start; }
+  .overlay { padding: 16px; }
+  .dialog { padding: 20px; }
+  .stat-grid { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
 }
 
 @media (prefers-reduced-motion: reduce) {

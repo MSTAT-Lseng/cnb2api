@@ -1,134 +1,138 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>cnb2api Console</title>
+  <title>cnb2api 控制台</title>
   <link rel="stylesheet" href="/v1/admin/ui/console.css">
 </head>
 <body>
-  <!-- Login view. Hidden once the session is confirmed. -->
+  <!-- 登录视图。会话确认后隐藏。 -->
   <main id="login-view" class="login-shell" hidden>
     <form id="login-form" class="login-card" novalidate>
       <div class="login-mark" aria-hidden="true">c2a</div>
-      <h1>Console access</h1>
-      <p class="muted">Enter the admin key to manage proxy access and usage.</p>
+      <h1>控制台登录</h1>
+      <p class="muted">输入管理员密钥以管理代理访问和用量。</p>
       <label class="field">
-        <span>Admin key</span>
+        <span>管理员密钥</span>
         <input id="admin-secret" type="password" name="secret" autocomplete="current-password"
-               placeholder="Paste the ADMIN_KEY value" required aria-describedby="login-error">
+               placeholder="粘贴 ADMIN_KEY 的值" required aria-describedby="login-error">
       </label>
       <p id="login-error" class="field-error" role="alert" hidden></p>
-      <button type="submit" class="btn btn-primary" id="login-submit">Unlock console</button>
+      <button type="submit" class="btn btn-primary" id="login-submit">解锁控制台</button>
     </form>
   </main>
 
-  <!-- Dashboard view. -->
+  <!-- 控制台主视图。 -->
   <div id="app-view" class="app-shell" hidden>
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">c2a</span>
-        <span class="brand-name">cnb2api <span class="brand-sub">Console</span></span>
+        <span class="brand-name">cnb2api <span class="brand-sub">控制台</span></span>
       </div>
       <div class="topbar-actions">
-        <span class="status-chip" id="status-chip"><span class="status-dot" aria-hidden="true"></span><span id="status-text">Connected</span></span>
-        <button type="button" class="btn btn-quiet" id="refresh-btn">Refresh</button>
-        <button type="button" class="btn btn-quiet" id="signout-btn">Sign out</button>
+        <span class="status-chip" id="status-chip"><span class="status-dot" aria-hidden="true"></span><span id="status-text">已连接</span></span>
+        <button type="button" class="btn btn-quiet" id="refresh-btn">刷新</button>
+        <button type="button" class="btn btn-quiet" id="signout-btn">退出登录</button>
       </div>
     </header>
 
-    <!-- A single quiet status rail: the design's signature element. -->
+    <!-- 一条简洁的状态轨：本设计的标志性元素。 -->
     <div class="rail" aria-hidden="true"><span class="rail-fill" id="rail-fill"></span></div>
 
     <main class="content">
       <section class="overview" aria-labelledby="overview-title">
         <div class="section-head">
-          <h2 id="overview-title">Overview</h2>
+          <h2 id="overview-title">总览</h2>
           <span class="muted" id="updated-at"></span>
         </div>
         <div class="stat-grid">
           <div class="stat-card">
-            <span class="stat-label">Requests</span>
+            <span class="stat-label">请求数</span>
             <strong class="stat-value" id="stat-requests">—</strong>
-            <span class="stat-note">total, all keys</span>
+            <span class="stat-note">所有密钥合计</span>
           </div>
           <div class="stat-card">
-            <span class="stat-label">Prompt tokens</span>
+            <span class="stat-label">输入 Token</span>
             <strong class="stat-value" id="stat-prompt">—</strong>
-            <span class="stat-note">upstream reported</span>
+            <span class="stat-note">上游上报</span>
           </div>
           <div class="stat-card">
-            <span class="stat-label">Completion tokens</span>
+            <span class="stat-label">输出 Token</span>
             <strong class="stat-value" id="stat-completion">—</strong>
-            <span class="stat-note">upstream reported</span>
+            <span class="stat-note">上游上报</span>
           </div>
           <div class="stat-card">
-            <span class="stat-label">Errors</span>
+            <span class="stat-label">错误</span>
             <strong class="stat-value" id="stat-errors">—</strong>
-            <span class="stat-note">upstream failures</span>
+            <span class="stat-note">上游失败次数</span>
           </div>
         </div>
       </section>
 
       <section class="keys" aria-labelledby="keys-title">
         <div class="section-head">
-          <h2 id="keys-title">API keys</h2>
-          <button type="button" class="btn btn-primary btn-small" id="create-key-btn">Create key</button>
-        </div>
-
-        <div id="new-key-panel" class="new-key-panel" hidden>
-          <label class="field field-inline">
-            <span>Label <span class="muted">(optional)</span></span>
-            <input id="new-key-label" type="text" maxlength="120" placeholder="e.g. laptop">
-          </label>
-          <div class="new-key-actions">
-            <button type="button" class="btn btn-quiet" id="cancel-create-btn">Cancel</button>
-            <button type="button" class="btn btn-primary btn-small" id="confirm-create-btn">Create key</button>
-          </div>
+          <h2 id="keys-title">API 密钥</h2>
+          <button type="button" class="btn btn-primary btn-small" id="create-key-btn">创建密钥</button>
         </div>
 
         <div id="created-key-banner" class="banner" role="status" hidden>
           <div>
-            <strong>Copy this key now</strong>
-            <p class="muted">It is shown once. Only a hash is stored on the server.</p>
+            <strong>请立即复制此密钥</strong>
+            <p class="muted">此密钥只显示一次，服务端仅保存哈希值。</p>
             <code id="created-key-value"></code>
           </div>
-          <button type="button" class="btn btn-quiet btn-small" id="copy-key-btn">Copy</button>
+          <button type="button" class="btn btn-quiet btn-small" id="copy-key-btn">复制</button>
         </div>
 
-        <p id="keys-empty" class="empty-state" hidden>No keys yet. Create one to get started.</p>
+        <p id="keys-empty" class="empty-state" hidden>暂无密钥。创建一个即可开始使用。</p>
 
         <div class="table-wrap">
           <table class="key-table">
             <thead>
               <tr>
-                <th scope="col">Key</th>
-                <th scope="col">Label</th>
-                <th scope="col">Status</th>
-                <th scope="col" class="num">Requests</th>
-                <th scope="col" class="num">Prompt</th>
-                <th scope="col" class="num">Completion</th>
-                <th scope="col" class="num">Errors</th>
-                <th scope="col"><span class="sr-only">Actions</span></th>
+                <th scope="col">密钥</th>
+                <th scope="col">标签</th>
+                <th scope="col">状态</th>
+                <th scope="col" class="num">请求数</th>
+                <th scope="col" class="num">输入</th>
+                <th scope="col" class="num">输出</th>
+                <th scope="col" class="num">错误</th>
+                <th scope="col"><span class="sr-only">操作</span></th>
               </tr>
             </thead>
             <tbody id="key-rows"></tbody>
           </table>
         </div>
-
       </section>
 
       <p id="app-error" class="app-error" role="alert" hidden></p>
     </main>
   </div>
 
-  <!-- Confirmation dialog for destructive actions (delete key, disable PROXY_KEY). -->
+  <!-- 创建密钥弹窗。 -->
+  <div id="create-overlay" class="overlay" hidden>
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="create-title" aria-describedby="create-desc">
+      <h2 id="create-title">创建密钥</h2>
+      <p id="create-desc">为新密钥添加一个标签，方便日后识别用途。</p>
+      <label class="field">
+        <span>标签 <span class="muted">（可选）</span></span>
+        <input id="new-key-label" type="text" maxlength="120" placeholder="例如：笔记本">
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-quiet" id="cancel-create-btn">取消</button>
+        <button type="button" class="btn btn-primary" id="confirm-create-btn">创建密钥</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 破坏性操作确认弹窗（删除密钥、禁用内置密钥）。 -->
   <div id="confirm-overlay" class="overlay" hidden>
     <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body">
       <h2 id="confirm-title"></h2>
       <p id="confirm-body"></p>
       <div class="dialog-actions">
-        <button type="button" class="btn btn-quiet" id="confirm-cancel-btn">Cancel</button>
+        <button type="button" class="btn btn-quiet" id="confirm-cancel-btn">取消</button>
         <button type="button" class="btn btn-danger" id="confirm-action-btn"></button>
       </div>
     </div>

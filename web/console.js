@@ -1,13 +1,14 @@
-// cnb2api console — no framework, no dependencies.
-// All management calls go to /v1/admin/*; the session lives in an HttpOnly
-// cookie set by /v1/admin/login, so JavaScript never touches the admin key.
+// cnb2api 控制台 — 无框架、无依赖。
+// 所有管理请求发往 /v1/admin/*；会话存放在 HttpOnly cookie 中，
+// 页面脚本不会接触管理员密钥。
 (() => {
   'use strict';
 
   const $ = (id) => document.getElementById(id);
   const loginView = $('login-view');
   const appView = $('app-view');
-  const overlay = $('confirm-overlay');
+  const createOverlay = $('create-overlay');
+  const confirmOverlay = $('confirm-overlay');
 
   let pendingAction = null; // { kind: 'delete' | 'disable', id, prefix }
   let lastCreatedKey = '';
@@ -24,9 +25,9 @@
       ...options,
     });
     let body = null;
-    try { body = await res.json(); } catch { /* non-JSON error body */ }
+    try { body = await res.json(); } catch { /* 非 JSON 错误体 */ }
     if (!res.ok) {
-      const message = body?.error?.message || `Request failed (HTTP ${res.status})`;
+      const message = body?.error?.message || `请求失败（HTTP ${res.status}）`;
       const err = new Error(message);
       err.status = res.status;
       throw err;
@@ -38,6 +39,14 @@
     return typeof n === 'number' ? n.toLocaleString('en-US') : '—';
   }
 
+  // Token 数较大时按 M（百万）/B（十亿）缩写，保留 1 位小数；低于一百万仍显示完整数字。
+  function formatTokens(n) {
+    if (typeof n !== 'number') return '—';
+    if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    return n.toLocaleString('en-US');
+  }
+
   function animateRail() {
     const fill = $('rail-fill');
     fill.style.width = '0%';
@@ -45,7 +54,7 @@
     setTimeout(() => { fill.style.width = '0%'; }, 900);
   }
 
-  // --- Session ----------------------------------------------------------
+  // --- 会话 -------------------------------------------------------------
 
   async function checkSession() {
     try {
@@ -76,7 +85,7 @@
     const secret = $('admin-secret').value;
     showError($('login-error'), '');
     if (!secret) {
-      showError($('login-error'), 'Enter the admin key to continue.');
+      showError($('login-error'), '请输入管理员密钥。');
       return;
     }
     const submit = $('login-submit');
@@ -96,14 +105,14 @@
   });
 
   $('signout-btn').addEventListener('click', async () => {
-    try { await api('/logout', { method: 'POST' }); } catch { /* sign out locally anyway */ }
+    try { await api('/logout', { method: 'POST' }); } catch { /* 仍在本地退出 */ }
     appView.hidden = true;
     loginView.hidden = false;
     $('admin-secret').value = '';
     $('admin-secret').focus();
   });
 
-  // --- Data loading -----------------------------------------------------
+  // --- 数据加载 ---------------------------------------------------------
 
   async function loadAll() {
     showError($('app-error'), '');
@@ -111,12 +120,12 @@
       await Promise.all([loadStats(), loadKeys()]);
       animateRail();
       const now = new Date();
-      $('updated-at').textContent = `Updated ${now.toLocaleTimeString('en-US', { hour12: false })}`;
+      $('updated-at').textContent = `更新于 ${now.toLocaleTimeString('zh-CN', { hour12: false })}`;
     } catch (e) {
       if (e.status === 401) {
         appView.hidden = true;
         loginView.hidden = false;
-        showError($('login-error'), 'Session expired. Sign in again.');
+        showError($('login-error'), '会话已过期，请重新登录。');
       } else {
         showError($('app-error'), e.message);
       }
@@ -134,17 +143,16 @@
     }, { requests: 0, prompt: 0, completion: 0, errors: 0 });
 
     $('stat-requests').textContent = formatNumber(total.requests);
-    $('stat-prompt').textContent = formatNumber(total.prompt);
-    $('stat-completion').textContent = formatNumber(total.completion);
+    $('stat-prompt').textContent = formatTokens(total.prompt);
+    $('stat-completion').textContent = formatTokens(total.completion);
     $('stat-errors').textContent = formatNumber(total.errors);
   }
 
-  function actionButton(label, disabled = false) {
+  function actionButton(label) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn btn-quiet btn-small';
     btn.textContent = label;
-    btn.disabled = disabled;
     return btn;
   }
 
@@ -168,19 +176,20 @@
       const statusCell = document.createElement('td');
       const pill = document.createElement('span');
       pill.className = `pill ${key.enabled ? 'pill-active' : 'pill-disabled'}`;
-      pill.textContent = key.enabled ? 'Active' : 'Disabled';
+      pill.textContent = key.enabled ? '启用' : '已禁用';
       statusCell.appendChild(pill);
 
-      const values = [
+      const columns = [
         key.stats.requests,
         key.stats.prompt_tokens,
         key.stats.completion_tokens,
         key.stats.errors,
       ];
-      const statCells = values.map((value) => {
+      const statCells = columns.map((value, index) => {
         const td = document.createElement('td');
         td.className = 'num';
-        td.textContent = formatNumber(value);
+        // 输入/输出列（索引 1、2）是 token 数，按 M/B 缩写；请求/错误保持千分位。
+        td.textContent = (index === 1 || index === 2) ? formatTokens(value) : formatNumber(value);
         return td;
       });
 
@@ -188,16 +197,16 @@
       const actions = document.createElement('div');
       actions.className = 'row-actions';
 
-      const toggle = actionButton(key.enabled ? 'Disable' : 'Enable');
+      const toggle = actionButton(key.enabled ? '禁用' : '启用');
       toggle.addEventListener('click', () => {
-        // Disabling the built-in key can cut off every client using it, and the
-        // full value lives in .cnb.yml rather than the console — confirm first.
+        // 禁用内置密钥会切断所有使用该密钥的客户端，且完整值在 .cnb.yml 中，
+        // 控制台无法查看，因此先确认。
         if (key.builtin && key.enabled) {
           openConfirm({
             kind: 'disable', id: key.id, prefix: key.prefix,
-            title: 'Disable the built-in key?',
-            body: `${key.prefix} is the PROXY_KEY from .cnb.yml. All clients using it will be rejected until it is enabled again. Enable it here at any time.`,
-            actionLabel: 'Disable key',
+            title: '禁用内置密钥？',
+            body: `${key.prefix} 是 .cnb.yml 中配置的 PROXY_KEY。所有使用它的客户端都会被拒绝，直到在控制台重新启用。你可以随时在此重新启用。`,
+            actionLabel: '禁用密钥',
           });
         } else {
           applyToggle(key.id, key.enabled);
@@ -205,14 +214,14 @@
       });
 
       actions.appendChild(toggle);
-      // The built-in PROXY_KEY cannot be deleted; don't offer the action.
+      // 内置 PROXY_KEY 不可删除，不显示删除操作。
       if (!key.builtin) {
-        const del = actionButton('Delete');
+        const del = actionButton('删除');
         del.addEventListener('click', () => openConfirm({
           kind: 'delete', id: key.id, prefix: key.prefix,
-          title: 'Delete this key?',
-          body: `Clients using ${key.prefix} will lose access immediately. This cannot be undone.`,
-          actionLabel: 'Delete key',
+          title: '删除此密钥？',
+          body: `使用 ${key.prefix} 的客户端将立即失去访问权限。此操作无法撤销。`,
+          actionLabel: '删除密钥',
         }));
         actions.appendChild(del);
       }
@@ -223,16 +232,16 @@
     }
   }
 
-  // --- Create -----------------------------------------------------------
+  // --- 创建密钥弹窗 -----------------------------------------------------
 
   $('create-key-btn').addEventListener('click', () => {
-    $('new-key-panel').hidden = false;
     $('new-key-label').value = '';
+    createOverlay.hidden = false;
     $('new-key-label').focus();
   });
 
   $('cancel-create-btn').addEventListener('click', () => {
-    $('new-key-panel').hidden = true;
+    createOverlay.hidden = true;
   });
 
   $('confirm-create-btn').addEventListener('click', async () => {
@@ -247,8 +256,8 @@
       lastCreatedKey = created.key;
       $('created-key-value').textContent = created.key;
       $('created-key-banner').hidden = false;
-      $('new-key-panel').hidden = true;
-      $('copy-key-btn').textContent = 'Copy';
+      createOverlay.hidden = true;
+      $('copy-key-btn').textContent = '复制';
       await loadAll();
     } catch (e) {
       showError($('app-error'), e.message);
@@ -261,13 +270,13 @@
     if (!lastCreatedKey) return;
     try {
       await navigator.clipboard.writeText(lastCreatedKey);
-      $('copy-key-btn').textContent = 'Copied';
+      $('copy-key-btn').textContent = '已复制';
     } catch {
-      $('copy-key-btn').textContent = 'Select and copy manually';
+      $('copy-key-btn').textContent = '请手动选择并复制';
     }
   });
 
-  // --- Confirmation dialog (delete / disable built-in) ------------------
+  // --- 确认弹窗（删除 / 禁用内置）--------------------------------------
 
   async function applyToggle(id, enabled) {
     try {
@@ -283,25 +292,41 @@
     $('confirm-title').textContent = action.title;
     $('confirm-body').textContent = action.body;
     $('confirm-action-btn').textContent = action.actionLabel;
-    overlay.hidden = false;
+    confirmOverlay.hidden = false;
     $('confirm-cancel-btn').focus();
   }
 
   function closeConfirm() {
-    overlay.hidden = true;
+    confirmOverlay.hidden = true;
     pendingAction = null;
   }
 
   $('confirm-cancel-btn').addEventListener('click', closeConfirm);
-  overlay.addEventListener('click', (event) => {
-    if (event.target === overlay) closeConfirm();
+  confirmOverlay.addEventListener('click', (event) => {
+    if (event.target === confirmOverlay) closeConfirm();
   });
-  // Keep keyboard focus inside the confirmation dialog while it is open.
+  createOverlay.addEventListener('click', (event) => {
+    if (event.target === createOverlay) createOverlay.hidden = true;
+  });
+
+  // 弹窗打开时把键盘焦点约束在弹窗内；Escape 关闭当前弹窗。
+  function activeOverlay() {
+    if (!confirmOverlay.hidden) return confirmOverlay;
+    if (!createOverlay.hidden) return createOverlay;
+    return null;
+  }
+
   document.addEventListener('keydown', (event) => {
-    if (overlay.hidden) return;
-    if (event.key === 'Escape') { closeConfirm(); return; }
+    const overlay = activeOverlay();
+    if (!overlay) return;
+    if (event.key === 'Escape') {
+      if (overlay === confirmOverlay) closeConfirm();
+      else overlay.hidden = true;
+      return;
+    }
     if (event.key !== 'Tab') return;
-    const focusable = [ $('confirm-cancel-btn'), $('confirm-action-btn') ];
+    const focusable = [...overlay.querySelectorAll('button, input')].filter((el) => !el.disabled);
+    if (!focusable.length) return;
     const current = focusable.indexOf(document.activeElement);
     if (event.shiftKey && current <= 0) {
       event.preventDefault();
@@ -334,10 +359,10 @@
     }
   });
 
-  // --- Refresh ----------------------------------------------------------
+  // --- 刷新 -------------------------------------------------------------
 
   $('refresh-btn').addEventListener('click', loadAll);
 
-  // Start.
+  // 启动。
   checkSession();
 })();

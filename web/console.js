@@ -1,0 +1,319 @@
+// cnb2api console — no framework, no dependencies.
+// All management calls go to /v1/admin/*; the session lives in an HttpOnly
+// cookie set by /v1/admin/login, so JavaScript never touches the admin key.
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const loginView = $('login-view');
+  const appView = $('app-view');
+  const overlay = $('confirm-overlay');
+
+  let pendingDeleteId = null;
+  let lastCreatedKey = '';
+
+  function showError(el, message) {
+    el.textContent = message || '';
+    el.hidden = !message;
+  }
+
+  async function api(path, options = {}) {
+    const res = await fetch(`/v1/admin${path}`, {
+      credentials: 'same-origin',
+      headers: options.body ? { 'Content-Type': 'application/json' } : {},
+      ...options,
+    });
+    let body = null;
+    try { body = await res.json(); } catch { /* non-JSON error body */ }
+    if (!res.ok) {
+      const message = body?.error?.message || `Request failed (HTTP ${res.status})`;
+      const err = new Error(message);
+      err.status = res.status;
+      throw err;
+    }
+    return body;
+  }
+
+  function formatNumber(n) {
+    return typeof n === 'number' ? n.toLocaleString('en-US') : '—';
+  }
+
+  function animateRail() {
+    const fill = $('rail-fill');
+    fill.style.width = '0%';
+    requestAnimationFrame(() => { fill.style.width = '100%'; });
+    setTimeout(() => { fill.style.width = '0%'; }, 900);
+  }
+
+  // --- Session ----------------------------------------------------------
+
+  async function checkSession() {
+    try {
+      const { authenticated } = await api('/session');
+      if (authenticated) {
+        await enterApp();
+      } else {
+        loginView.hidden = false;
+        appView.hidden = true;
+        $('admin-secret').focus();
+      }
+    } catch (e) {
+      loginView.hidden = false;
+      appView.hidden = true;
+      showError($('login-error'), e.message);
+    }
+  }
+
+  async function enterApp() {
+    loginView.hidden = true;
+    appView.hidden = false;
+    showError($('login-error'), '');
+    await loadAll();
+  }
+
+  $('login-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const secret = $('admin-secret').value;
+    showError($('login-error'), '');
+    if (!secret) {
+      showError($('login-error'), 'Enter the admin key to continue.');
+      return;
+    }
+    const submit = $('login-submit');
+    submit.disabled = true;
+    try {
+      await api('/login', {
+        method: 'POST',
+        body: JSON.stringify({ secret }),
+      });
+      $('admin-secret').value = '';
+      await enterApp();
+    } catch (e) {
+      showError($('login-error'), e.message);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+
+  $('signout-btn').addEventListener('click', async () => {
+    try { await api('/logout', { method: 'POST' }); } catch { /* sign out locally anyway */ }
+    appView.hidden = true;
+    loginView.hidden = false;
+    $('admin-secret').value = '';
+    $('admin-secret').focus();
+  });
+
+  // --- Data loading -----------------------------------------------------
+
+  async function loadAll() {
+    showError($('app-error'), '');
+    try {
+      await Promise.all([loadStats(), loadKeys()]);
+      animateRail();
+      const now = new Date();
+      $('updated-at').textContent = `Updated ${now.toLocaleTimeString('en-US', { hour12: false })}`;
+    } catch (e) {
+      if (e.status === 401) {
+        appView.hidden = true;
+        loginView.hidden = false;
+        showError($('login-error'), 'Session expired. Sign in again.');
+      } else {
+        showError($('app-error'), e.message);
+      }
+    }
+  }
+
+  async function loadStats() {
+    const s = await api('/stats');
+    const total = s.proxy_key || {};
+    const own = (s.keys || []).reduce((acc, k) => {
+      acc.requests += k.stats.requests || 0;
+      acc.prompt += k.stats.prompt_tokens || 0;
+      acc.completion += k.stats.completion_tokens || 0;
+      acc.errors += k.stats.errors || 0;
+      return acc;
+    }, { requests: 0, prompt: 0, completion: 0, errors: 0 });
+
+    $('stat-requests').textContent = formatNumber(total.requests + own.requests);
+    $('stat-prompt').textContent = formatNumber(total.prompt_tokens + own.prompt);
+    $('stat-completion').textContent = formatNumber(total.completion_tokens + own.completion);
+    $('stat-errors').textContent = formatNumber(total.errors + own.errors);
+    $('proxy-key-line').textContent =
+      `${formatNumber(total.requests)} requests · ${formatNumber(total.prompt_tokens)} / ${formatNumber(total.completion_tokens)} tokens`;
+  }
+
+  function actionButton(label, disabled = false) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-quiet btn-small';
+    btn.textContent = label;
+    btn.disabled = disabled;
+    return btn;
+  }
+
+  async function loadKeys() {
+    const { data } = await api('/keys');
+    const tbody = $('key-rows');
+    tbody.replaceChildren();
+    $('keys-empty').hidden = data.length > 0;
+
+    for (const key of data) {
+      const tr = document.createElement('tr');
+
+      const keyCell = document.createElement('td');
+      const code = document.createElement('code');
+      code.textContent = key.prefix;
+      keyCell.appendChild(code);
+
+      const labelCell = document.createElement('td');
+      labelCell.textContent = key.label || '—';
+
+      const statusCell = document.createElement('td');
+      const pill = document.createElement('span');
+      pill.className = `pill ${key.enabled ? 'pill-active' : 'pill-disabled'}`;
+      pill.textContent = key.enabled ? 'Active' : 'Disabled';
+      statusCell.appendChild(pill);
+
+      const values = [
+        key.stats.requests,
+        key.stats.prompt_tokens,
+        key.stats.completion_tokens,
+        key.stats.errors,
+      ];
+      const statCells = values.map((value) => {
+        const td = document.createElement('td');
+        td.className = 'num';
+        td.textContent = formatNumber(value);
+        return td;
+      });
+
+      const actionsCell = document.createElement('td');
+      const actions = document.createElement('div');
+      actions.className = 'row-actions';
+
+      const toggle = actionButton(key.enabled ? 'Disable' : 'Enable');
+      toggle.addEventListener('click', async () => {
+        try {
+          await api(`/keys/${key.id}/${key.enabled ? 'disable' : 'enable'}`, { method: 'POST' });
+          await loadAll();
+        } catch (e) {
+          showError($('app-error'), e.message);
+        }
+      });
+
+      const del = actionButton('Delete');
+      del.addEventListener('click', () => openDeleteDialog(key));
+
+      actions.append(toggle, del);
+      actionsCell.appendChild(actions);
+
+      tr.append(keyCell, labelCell, statusCell, ...statCells, actionsCell);
+      tbody.appendChild(tr);
+    }
+  }
+
+  // --- Create -----------------------------------------------------------
+
+  $('create-key-btn').addEventListener('click', () => {
+    $('new-key-panel').hidden = false;
+    $('new-key-label').value = '';
+    $('new-key-label').focus();
+  });
+
+  $('cancel-create-btn').addEventListener('click', () => {
+    $('new-key-panel').hidden = true;
+  });
+
+  $('confirm-create-btn').addEventListener('click', async () => {
+    const label = $('new-key-label').value.trim();
+    const btn = $('confirm-create-btn');
+    btn.disabled = true;
+    try {
+      const created = await api('/keys', {
+        method: 'POST',
+        body: JSON.stringify({ label }),
+      });
+      lastCreatedKey = created.key;
+      $('created-key-value').textContent = created.key;
+      $('created-key-banner').hidden = false;
+      $('new-key-panel').hidden = true;
+      $('copy-key-btn').textContent = 'Copy';
+      await loadAll();
+    } catch (e) {
+      showError($('app-error'), e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('copy-key-btn').addEventListener('click', async () => {
+    if (!lastCreatedKey) return;
+    try {
+      await navigator.clipboard.writeText(lastCreatedKey);
+      $('copy-key-btn').textContent = 'Copied';
+    } catch {
+      $('copy-key-btn').textContent = 'Select and copy manually';
+    }
+  });
+
+  // --- Delete with confirmation ----------------------------------------
+
+  function openDeleteDialog(key) {
+    pendingDeleteId = key.id;
+    $('confirm-body').textContent =
+      `Clients using ${key.prefix} will lose access immediately. This cannot be undone.`;
+    overlay.hidden = false;
+    $('confirm-cancel-btn').focus();
+  }
+
+  function closeDeleteDialog() {
+    overlay.hidden = true;
+    pendingDeleteId = null;
+  }
+
+  $('confirm-cancel-btn').addEventListener('click', closeDeleteDialog);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) closeDeleteDialog();
+  });
+  // Keep keyboard focus inside the confirmation dialog while it is open, and
+  // return focus to the app when it closes.
+  document.addEventListener('keydown', (event) => {
+    if (overlay.hidden) return;
+    if (event.key === 'Escape') { closeDeleteDialog(); return; }
+    if (event.key !== 'Tab') return;
+    const focusable = [ $('confirm-cancel-btn'), $('confirm-delete-btn') ];
+    const current = focusable.indexOf(document.activeElement);
+    if (event.shiftKey && current <= 0) {
+      event.preventDefault();
+      focusable[focusable.length - 1].focus();
+    } else if (!event.shiftKey && current === focusable.length - 1) {
+      event.preventDefault();
+      focusable[0].focus();
+    }
+  });
+
+  $('confirm-delete-btn').addEventListener('click', async () => {
+    if (pendingDeleteId === null) return;
+    const id = pendingDeleteId;
+    const btn = $('confirm-delete-btn');
+    btn.disabled = true;
+    try {
+      await api(`/keys/${id}`, { method: 'DELETE' });
+      closeDeleteDialog();
+      if (!$('created-key-banner').hidden) $('created-key-banner').hidden = true;
+      await loadAll();
+    } catch (e) {
+      showError($('app-error'), e.message);
+      closeDeleteDialog();
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // --- Refresh ----------------------------------------------------------
+
+  $('refresh-btn').addEventListener('click', loadAll);
+
+  // Start.
+  checkSession();
+})();

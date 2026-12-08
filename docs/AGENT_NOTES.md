@@ -26,7 +26,8 @@ Do not run tests or hit the real API during verification — static review only
 | `server.mjs` | HTTP server, CORS, routing, body limit (4 MiB), JSON validation, console-layer auth, graceful shutdown (`SIGTERM`/`SIGINT`). |
 | `console-auth.mjs` | Two-tier auth for normal API routes: managed console keys or `PROXY_KEY`; shares the sliding-window failure limiter. Admin auth uses `ADMIN_KEY` only. |
 | `console-store.mjs` | Managed key registry (SHA-256 hash + short prefix, no raw keys), JSON-file persistence, and per-key / proxy_key counters. |
-| `console-api.mjs` | `/v1/admin/*` handlers (key CRUD, disable/enable, stats, UI placeholder). |
+| `console-api.mjs` | `/v1/admin/*` handlers: login/logout/session, key CRUD, disable/enable, stats, and static hosting of the `web/` console. |
+| `web/console.{html,css,js}` | Dependency-free web console: login, overview stats, key management. Session lives in an HttpOnly cookie; no framework or build step. |
 
 Note: `docs/DESIGN.md` lists an older, smaller module set and omits
 `anthropic.mjs`, `usage.mjs`, and the `console-*.mjs` modules; this file is the
@@ -48,7 +49,8 @@ current map. See `docs/CONSOLE.md` for the console layer.
 
 Normal API routes accept either a managed console key or `PROXY_KEY` (the
 console-auth gate); the legacy `checkAuth()` still exists in `auth.mjs` but is
-no longer used by `server.mjs`.
+no longer used by `server.mjs`. Admin routes accept `Bearer ADMIN_KEY` or the
+`console_admin` HttpOnly cookie set by `/v1/admin/login`.
 
 Handler crashes are caught and returned as 500; every request logs one line in
 `finally`. `readJsonBody` rejects null, primitives, and arrays (not just

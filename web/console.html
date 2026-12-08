@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>cnb2api Console</title>
+  <link rel="stylesheet" href="console.css">
+</head>
+<body>
+  <!-- Login view. Hidden once the session is confirmed. -->
+  <main id="login-view" class="login-shell" hidden>
+    <form id="login-form" class="login-card" novalidate>
+      <div class="login-mark" aria-hidden="true">c2a</div>
+      <h1>Console access</h1>
+      <p class="muted">Enter the admin key to manage proxy access and usage.</p>
+      <label class="field">
+        <span>Admin key</span>
+        <input id="admin-secret" type="password" name="secret" autocomplete="current-password"
+               placeholder="Paste the ADMIN_KEY value" required aria-describedby="login-error">
+      </label>
+      <p id="login-error" class="field-error" role="alert" hidden></p>
+      <button type="submit" class="btn btn-primary" id="login-submit">Unlock console</button>
+    </form>
+  </main>
+
+  <!-- Dashboard view. -->
+  <div id="app-view" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">c2a</span>
+        <span class="brand-name">cnb2api <span class="brand-sub">Console</span></span>
+      </div>
+      <div class="topbar-actions">
+        <span class="status-chip" id="status-chip"><span class="status-dot" aria-hidden="true"></span><span id="status-text">Connected</span></span>
+        <button type="button" class="btn btn-quiet" id="refresh-btn">Refresh</button>
+        <button type="button" class="btn btn-quiet" id="signout-btn">Sign out</button>
+      </div>
+    </header>
+
+    <!-- A single quiet status rail: the design's signature element. -->
+    <div class="rail" aria-hidden="true"><span class="rail-fill" id="rail-fill"></span></div>
+
+    <main class="content">
+      <section class="overview" aria-labelledby="overview-title">
+        <div class="section-head">
+          <h2 id="overview-title">Overview</h2>
+          <span class="muted" id="updated-at"></span>
+        </div>
+        <div class="stat-grid">
+          <div class="stat-card">
+            <span class="stat-label">Requests</span>
+            <strong class="stat-value" id="stat-requests">—</strong>
+            <span class="stat-note">total, all keys</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Prompt tokens</span>
+            <strong class="stat-value" id="stat-prompt">—</strong>
+            <span class="stat-note">upstream reported</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Completion tokens</span>
+            <strong class="stat-value" id="stat-completion">—</strong>
+            <span class="stat-note">upstream reported</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Errors</span>
+            <strong class="stat-value" id="stat-errors">—</strong>
+            <span class="stat-note">upstream failures</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="keys" aria-labelledby="keys-title">
+        <div class="section-head">
+          <h2 id="keys-title">API keys</h2>
+          <button type="button" class="btn btn-primary btn-small" id="create-key-btn">Create key</button>
+        </div>
+
+        <div id="new-key-panel" class="new-key-panel" hidden>
+          <label class="field field-inline">
+            <span>Label <span class="muted">(optional)</span></span>
+            <input id="new-key-label" type="text" maxlength="120" placeholder="e.g. laptop">
+          </label>
+          <div class="new-key-actions">
+            <button type="button" class="btn btn-quiet" id="cancel-create-btn">Cancel</button>
+            <button type="button" class="btn btn-primary btn-small" id="confirm-create-btn">Create key</button>
+          </div>
+        </div>
+
+        <div id="created-key-banner" class="banner" role="status" hidden>
+          <div>
+            <strong>Copy this key now</strong>
+            <p class="muted">It is shown once. Only a hash is stored on the server.</p>
+            <code id="created-key-value"></code>
+          </div>
+          <button type="button" class="btn btn-quiet btn-small" id="copy-key-btn">Copy</button>
+        </div>
+
+        <p id="keys-empty" class="empty-state" hidden>No keys yet. Create one to get started.</p>
+
+        <div class="table-wrap">
+          <table class="key-table">
+            <thead>
+              <tr>
+                <th scope="col">Key</th>
+                <th scope="col">Label</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="num">Requests</th>
+                <th scope="col" class="num">Prompt</th>
+                <th scope="col" class="num">Completion</th>
+                <th scope="col" class="num">Errors</th>
+                <th scope="col"><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody id="key-rows"></tbody>
+          </table>
+        </div>
+
+        <div class="proxy-key-note">
+          <span class="muted">Requests made with the legacy <code>PROXY_KEY</code> are tracked separately:</span>
+          <strong id="proxy-key-line">—</strong>
+        </div>
+      </section>
+
+      <p id="app-error" class="app-error" role="alert" hidden></p>
+    </main>
+  </div>
+
+  <!-- Confirmation dialog for destructive key deletion. -->
+  <div id="confirm-overlay" class="overlay" hidden>
+    <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+      <h2 id="confirm-title">Delete this key?</h2>
+      <p id="confirm-body">Clients using this key will lose access immediately. This cannot be undone.</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn btn-quiet" id="confirm-cancel-btn">Cancel</button>
+        <button type="button" class="btn btn-danger" id="confirm-delete-btn">Delete key</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="console.js"></script>
+</body>
+</html>

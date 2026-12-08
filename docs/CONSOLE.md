@@ -48,19 +48,29 @@ limiter as before.
 
 ## Admin API
 
-All endpoints require `Authorization: Bearer <ADMIN_KEY>` (or `x-api-key`).
-When `ADMIN_KEY` is unset, every `/v1/admin/*` request returns 401 and no
-management operation is possible.
+Management endpoints accept either `Authorization: Bearer <ADMIN_KEY>` (or
+`x-api-key`) for scripts, or the HttpOnly cookie set by the login page for the
+browser console. When `ADMIN_KEY` is unset, management is disabled.
 
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/v1/admin/keys` | List managed keys (id, prefix, label, enabled, stats; no raw key) |
-| `POST` | `/v1/admin/keys` | Create a key; body `{ "label": "optional" }`; returns the raw key once |
-| `DELETE` | `/v1/admin/keys/<id>` | Delete a key |
-| `POST` | `/v1/admin/keys/<id>/disable` | Disable a key |
-| `POST` | `/v1/admin/keys/<id>/enable` | Re-enable a key |
-| `GET` | `/v1/admin/stats` | Per-key and `proxy_key` totals |
-| `GET` | `/v1/admin/ui` | Placeholder for the future web console |
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| `GET` | `/v1/admin/ui` | public | Web console page |
+| `GET` | `/v1/admin/ui/<file>` | public | Static asset (`console.css`, `console.js`) |
+| `POST` | `/v1/admin/login` | public | Body `{ "secret": "..." }`; sets `console_admin` HttpOnly cookie |
+| `POST` | `/v1/admin/logout` | public | Clears the cookie |
+| `GET` | `/v1/admin/session` | public | `{ authenticated: true/false }` for the page to choose a view |
+| `GET` | `/v1/admin/keys` | admin | List managed keys (id, prefix, label, enabled, stats; no raw key) |
+| `POST` | `/v1/admin/keys` | admin | Create a key; body `{ "label": "optional" }`; returns the raw key once |
+| `DELETE` | `/v1/admin/keys/<id>` | admin | Delete a key |
+| `POST` | `/v1/admin/keys/<id>/disable` | admin | Disable a key |
+| `POST` | `/v1/admin/keys/<id>/enable` | admin | Re-enable a key |
+| `GET` | `/v1/admin/stats` | admin | Per-key and `proxy_key` totals |
+
+Bearer and cookie auth coexist, so existing `curl` usage keeps working. The
+cookie stores the admin key verbatim (as chosen for this deployment), is
+`HttpOnly`, `SameSite=Strict`, valid 12 hours, and gains `Secure` when the
+request arrives over HTTPS or with `X-Forwarded-Proto: https` (the Nginx
+relay case). JavaScript in the page never reads the admin key.
 
 Example — create a key:
 
@@ -107,10 +117,30 @@ global `/usage` totals which reset on each boot.
 Add `ADMIN_KEY` to the same secret source as `PROXY_KEY` (e.g. the private fork
 `.cnb.yml` or the secrets repo). The state file is gitignored.
 
+## Web console
+
+Open `/v1/admin/ui` in a browser. The page is a dependency-free static HTML/CSS/JS
+app served by `console-api.mjs` from `web/`:
+
+- **Sign in** — a password field submits to `/v1/admin/login`; the session is an
+  HttpOnly cookie, so page JavaScript never handles the admin key.
+- **Overview** — request and token totals across all identities, plus the
+  separately tracked legacy `PROXY_KEY` line.
+- **API keys** — create (with a one-time raw key reveal), disable, re-enable,
+  and delete (with a confirmation dialog). Per-key counters appear in the table.
+- **Refresh** — reloads both stats and keys.
+
+The interface follows Apple's HIG principles as design guidance translated to
+the web: color roles with verified WCAG AA contrast in both light and dark
+appearances, system font stack, visible keyboard focus, targets at or above the
+desktop minimum, inline errors instead of alerts, and a confirmation dialog only
+for irreversible deletion. `prefers-reduced-motion` disables transitions. Its
+one characteristic element is a thin status rail that fills on each refresh.
+
 ## Scope and non-goals
 
-- The web console UI is an intentional placeholder (`GET /v1/admin/ui`); no
-  frontend is implemented.
 - No per-key rate limits, quotas, or spend caps — only enable/disable and
   counting, as specified.
 - No new dependencies, no build step; Node.js 22+ built-ins only.
+- The cookie stores the admin key verbatim by design (chosen for simplicity);
+  a signed or server-side session would be stronger if that trade-off changes.

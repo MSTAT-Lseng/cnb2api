@@ -18,7 +18,7 @@ Do not run tests or hit the real API during verification — static review only
 | `auth.mjs` | `checkAuth(req)`: timing-safe Bearer check, accepts both `Authorization: Bearer` and `x-api-key`; sliding-window failure limiter (60 s / 10 failures → 429 with `Retry-After`). |
 | `log.mjs` | One-line JSON logs: `{ts, level, reqId, msg, ...extra}`; reqId correlates a request. |
 | `usage.mjs` | In-memory, per-boot token/request/error totals; `bootId` lets external monitors diff across workspace recycles. |
-| `models.mjs` | Passive model-name registry: observes `model` echoed in upstream responses (first-seen order, deduped), atomically persisted to `PROXY_MODELS_STATE`. `list()` prefers observed names, falls back to `PROXY_MODELS`. No startup probe. |
+| `models.mjs` | Passive model-name registry: observes `model` echoed in upstream responses (first-seen order, deduped), atomically persisted to `PROXY_MODELS_STATE`. `list()` returns `PROXY_MODELS` first, then observed names appended (deduped), so configured models stay visible even after sniffing. No startup probe. |
 | `sse.mjs` | SSE line parsing and non-stream aggregation into a full `chat.completion`: content, reasoning, incremental `tool_calls` merge by index, `usage`, `finish_reason`. |
 | `neutralize.mjs` | Single outbound chokepoint: phrase table rewrites, zero-width-space identity obfuscation (path contexts skipped), `developer`→`system` + system hoisting, and the 11128 fallback shapes. |
 | `proxy.mjs` | Upstream forwarding for both protocols: strip reasoning triggers, forced `stream:true`, abort/timeout handling, 11128 retry ladder, SSE passthrough with idle watchdog, non-stream aggregation, model/usage recording. |
@@ -40,7 +40,7 @@ current map. See `docs/CONSOLE.md` for the console layer.
 | `OPTIONS *` | no | 204, CORS headers. |
 | `GET /health` | no | `{status:'ok', uptime_sec}`; deliberately leaks no repo identity. |
 | `GET /usage` | yes | `usageSnapshot()` — in-memory per-boot totals. |
-| `GET /v1/models` (also `/models`) | yes | Sniffed model ids, falling back to `PROXY_MODELS`. |
+| `GET /v1/models` (also `/models`) | yes | `PROXY_MODELS` first, then sniffed ids appended (deduped). |
 | `POST /v1/chat/completions` (any path ending in it) | yes | OpenAI passthrough via `forward()`. |
 | `POST /v1/messages/count_tokens` | yes | Rough token estimate via `countTokensEstimate()`. |
 | `POST /v1/messages` | yes | Anthropic Messages: `fromAnthropicRequest` → `forward` with transform → `toAnthropicResponse` / `AnthropicStream`. |

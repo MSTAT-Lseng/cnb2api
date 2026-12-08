@@ -74,10 +74,10 @@ gateway echoes on every completion. `models.mjs` therefore **sniffs passively**:
 `proxy.mjs` calls `observe(j.model)` on streamed chunks and on the non-stream
 aggregate, and the registry keeps first-seen order, dedups, and atomically
 persists to `PROXY_MODELS_STATE` (`writeFileSync` to `.tmp` + `renameSync`) so a
-workspace hot-restart keeps history. `/v1/models` returns the sniffed names, and
-only falls back to the frozen `PROXY_MODELS` list while nothing has been sniffed
-yet. There is deliberately **no startup probe** — we never spend credits on a
-liveness request. Cost: zero.
+workspace hot-restart keeps history. `/v1/models` returns the configured
+`PROXY_MODELS` list first, then appends sniffed names (deduped), so configured
+models stay visible even after discovery finds a new id. There is deliberately
+**no startup probe** — we never spend credits on a liveness request. Cost: zero.
 
 ### Outbound neutralization (why a prompt gets blocked)
 

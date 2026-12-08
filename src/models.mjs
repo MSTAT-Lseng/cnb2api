@@ -7,8 +7,9 @@
 // 策略（纯被动，零额外请求，不主动测活）：
 //   - 每次转发成功的响应里观察到的 model 名登记进内存注册表（首见顺序去重）；
 //   - 新模型出现时落盘持久化，重启后先加载，避免冷启动丢历史；
-//   - GET /v1/models 优先返回嗅探到的真实名；尚未嗅探到任何名字时回退
-//     config.models（即 PROXY_MODELS，人工固化自 /v1/models 的历史返回值）。
+//   - GET /v1/models 返回 config.models（PROXY_MODELS 配置的可用模型）在前，
+//     再追加嗅探到的真实名（去重）。这样配置的模型始终可见，同时不会丢失
+//     从响应中发现的新模型。
 import fs from 'node:fs';
 import { config } from './config.mjs';
 import { log } from './log.mjs';
@@ -57,14 +58,19 @@ export function observe(model) {
   persist();
 }
 
-// /v1/models 的模型列表：优先真实嗅探名，尚无样本时回退 PROXY_MODELS。
+// /v1/models 的模型列表：配置列表优先，嗅探名追加在后，去重。
 export function list() {
   if (!loaded) load();
-  return observed.length ? [...observed] : [...config.models];
+  const out = [];
+  const set = new Set();
+  for (const m of [...config.models, ...observed]) {
+    if (m && !set.has(m)) { set.add(m); out.push(m); }
+  }
+  return out;
 }
 
-// 快照：供调试/测试观察注册表来源。
+// 快照：供调试/测试观察注册表内容。列表本身始终是「配置 + 嗅探」的合并。
 export function snapshot() {
   if (!loaded) load();
-  return { source: observed.length ? 'upstream' : 'configured', observed: [...observed], fallback: [...config.models] };
+  return { source: 'merged', observed: [...observed], fallback: [...config.models] };
 }

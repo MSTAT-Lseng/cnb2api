@@ -20,21 +20,22 @@ const models = await import('../src/models.mjs');
 test.before(() => rmSync(STATE, { force: true }));
 test.after(() => rmSync(STATE, { force: true }));
 
-test('尚无嗅探样本时 list() 回退 PROXY_MODELS', () => {
+test('尚无嗅探样本时 list() 返回 PROXY_MODELS', () => {
   assert.deepEqual(models.list(), ['fallback-a', 'fallback-b']);
-  assert.equal(models.snapshot().source, 'configured');
+  assert.equal(models.snapshot().source, 'merged');
 });
 
-test('observe() 登记真实名并切换为 upstream 来源', () => {
+test('observe() 登记真实名：配置列表在前，嗅探名追加在后', () => {
   models.observe('deepseek-v4.1-flash');
-  assert.deepEqual(models.list(), ['deepseek-v4.1-flash']);
-  assert.equal(models.snapshot().source, 'upstream');
+  assert.deepEqual(models.list(), ['fallback-a', 'fallback-b', 'deepseek-v4.1-flash']);
+  assert.equal(models.snapshot().source, 'merged');
 });
 
-test('observe() 去重：同名只登记一次，保持首见顺序', () => {
+test('observe() 去重：同名只登记一次，配置名与嗅探名重复也不重复出现', () => {
   models.observe('deepseek-v4.1-flash');
+  models.observe('fallback-a'); // 与配置重复
   models.observe('glm-5.3-flash');
-  assert.deepEqual(models.list(), ['deepseek-v4.1-flash', 'glm-5.3-flash']);
+  assert.deepEqual(models.list(), ['fallback-a', 'fallback-b', 'deepseek-v4.1-flash', 'glm-5.3-flash']);
 });
 
 test('observe() 忽略空串 / 非字符串 / "unknown" 占位', () => {
@@ -44,10 +45,10 @@ test('observe() 忽略空串 / 非字符串 / "unknown" 占位', () => {
   models.observe(null);
   models.observe(42);
   models.observe('unknown');
-  assert.deepEqual(models.list(), ['deepseek-v4.1-flash', 'glm-5.3-flash']);
+  assert.deepEqual(models.list(), ['fallback-a', 'fallback-b', 'deepseek-v4.1-flash', 'glm-5.3-flash']);
 });
 
-test('observe() 落盘持久化', () => {
+test('observe() 落盘持久化（仅持久化嗅探名，不含配置名）', () => {
   assert.ok(existsSync(STATE), 'state file should be written after discovery');
   const parsed = JSON.parse(readFileSync(STATE, 'utf8'));
   assert.deepEqual(parsed.models, ['deepseek-v4.1-flash', 'glm-5.3-flash']);
@@ -62,5 +63,5 @@ test('重启后从状态文件加载（跨进程）', () => {
   assert.equal(r.status, 0, r.stderr);
   const line = r.stdout.split('\n').find((l) => l.startsWith('RESULT'));
   assert.ok(line, `no RESULT line in child stdout: ${r.stdout}`);
-  assert.deepEqual(JSON.parse(line.slice('RESULT'.length)), ['deepseek-v4.1-flash', 'glm-5.3-flash']);
+  assert.deepEqual(JSON.parse(line.slice('RESULT'.length)), ['fallback-a', 'fallback-b', 'deepseek-v4.1-flash', 'glm-5.3-flash']);
 });

@@ -193,7 +193,7 @@ npm run quota                 # or: npx cnb2api-quota
 ## FAQ
 
 **Q: Why does the model list include glm and kimi when the backend is DeepSeek?**  
-A: `/v1/models` is **self-discovering**: the CNB gateway has no list endpoint, so the proxy learns the real model name from every completion response (the gateway echoes the resolved id, e.g. `deepseek-v4.1-flash`) and advertises that. `PROXY_MODELS` is only a fallback for the very first requests before anything has been sniffed — it exists so client presets that name glm/kimi keep working out of the box, and you can freeze it to whatever `/v1/models` has been returning.
+A: `/v1/models` combines a configured list with passive discovery. The CNB gateway has no list endpoint, so the proxy learns model ids from completion responses (the gateway echoes the resolved id) and appends them. `PROXY_MODELS` is always listed first — so all three configured models (`deepseek-v4.1-flash`, `glm-5.3-flash`, `kimi-k3`) stay visible even after a response reveals another id — and you can freeze it to whatever set your account exposes.
 
 **Q: Are native Tool Calls / Function Calling supported?**  
 A: Fully supported. In streaming mode, `input_json_delta` chunks are cleanly combined; in non-streaming mode, standard `tool_calls` structures are reassembled.

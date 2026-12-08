@@ -1,10 +1,9 @@
-// Console-layer authentication: two-tier key model.
-//  1. Managed keys created through /v1/admin/keys — per-key stats and enable/disable.
-//  2. PROXY_KEY passthrough — still accepted, tracked under a separate identity.
-// Admin endpoints use a separate ADMIN_KEY and never accept managed keys.
+// Console-layer authentication. All business keys (managed keys and the built-in
+// PROXY_KEY) are verified through the same store and share enable/disable and
+// per-key stats. Admin endpoints use a separate ADMIN_KEY and never accept them.
 import crypto from 'node:crypto';
 import { config } from './config.mjs';
-import { verifyKey } from './console-store.mjs';
+import { verifyKey, verifyBuiltinKey } from './console-store.mjs';
 
 function timingSafeEqual(a, b) {
   try {
@@ -37,18 +36,18 @@ function readCookie(req, name) {
 }
 
 // Authenticate a normal API request. Returns:
-//   { ok: true, identity: { kind: 'console_key', id, prefix } | { kind: 'proxy_key' } }
+//   { ok: true, identity: { kind: 'console_key', id, prefix, builtin } }
 //   { ok: false } for unknown, disabled, or missing keys.
+// The built-in PROXY_KEY is id 0 and is verified/enforced exactly like a managed
+// key, so disabling it in the console takes effect immediately.
 export function authenticateRequest(req) {
   const key = candidateKey(req);
   if (!key) return { ok: false };
 
-  if (timingSafeEqual(key, config.proxyKey)) {
-    return { ok: true, identity: { kind: 'proxy_key' } };
-  }
-  const record = verifyKey(key);
+  const builtin = verifyBuiltinKey(key);
+  const record = builtin || verifyKey(key);
   if (record) {
-    return { ok: true, identity: { kind: 'console_key', id: record.id, prefix: record.prefix } };
+    return { ok: true, identity: { kind: 'console_key', id: record.id, prefix: record.prefix, builtin: !!record.builtin } };
   }
   return { ok: false };
 }

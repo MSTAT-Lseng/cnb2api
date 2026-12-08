@@ -116,24 +116,20 @@
           </table>
         </div>
 
-        <div class="proxy-key-note">
-          <span class="muted">Requests made with the legacy <code>PROXY_KEY</code> are tracked separately:</span>
-          <strong id="proxy-key-line">—</strong>
-        </div>
       </section>
 
       <p id="app-error" class="app-error" role="alert" hidden></p>
     </main>
   </div>
 
-  <!-- Confirmation dialog for destructive key deletion. -->
+  <!-- Confirmation dialog for destructive actions (delete key, disable PROXY_KEY). -->
   <div id="confirm-overlay" class="overlay" hidden>
     <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-body">
-      <h2 id="confirm-title">Delete this key?</h2>
-      <p id="confirm-body">Clients using this key will lose access immediately. This cannot be undone.</p>
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-body"></p>
       <div class="dialog-actions">
         <button type="button" class="btn btn-quiet" id="confirm-cancel-btn">Cancel</button>
-        <button type="button" class="btn btn-danger" id="confirm-delete-btn">Delete key</button>
+        <button type="button" class="btn btn-danger" id="confirm-action-btn"></button>
       </div>
     </div>
   </div>

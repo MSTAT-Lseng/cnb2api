@@ -154,6 +154,10 @@ export async function handleAdmin(req, res, pathname) {
   let match = pathname.match(/^\/v1\/admin\/keys\/(\d+)\/?$/);
   if (method === 'DELETE' && match) {
     const removed = deleteKey(match[1]);
+    if (removed === 'builtin') {
+      json(res, 403, adminError('the built-in PROXY_KEY cannot be deleted', 403));
+      return true;
+    }
     if (!removed) { json(res, 404, adminError('key not found', 404)); return true; }
     json(res, 200, { id: Number(match[1]), deleted: true });
     return true;

@@ -21,13 +21,14 @@ client ──request + key──▶ server.mjs
                               console-store.mjs (per-key stats + JSON persistence)
 ```
 
-- `src/console-auth.mjs` — authenticates managed console keys and the legacy
-  `PROXY_KEY`, and shares the sliding-window failure limiter with the original
-  auth path. Admin requests use a separate `ADMIN_KEY` only.
+- `src/console-auth.mjs` — authenticates all business keys (managed keys and the
+  built-in `PROXY_KEY`) through the store, and shares the sliding-window failure
+  limiter with the original auth path. Admin requests use `ADMIN_KEY` only.
 - `src/console-store.mjs` — key registry and counters. Raw keys are never
-  persisted; only a SHA-256 hash and a short display prefix are stored.
-  State is written atomically to `CONSOLE_STATE_PATH` (default
-  `console-state.json`), same pattern as `models.mjs`.
+  persisted; only a SHA-256 hash and a short display prefix are stored. The
+  built-in `PROXY_KEY` (id 0) is derived from the environment on load; its
+  enabled flag and counters persist. State is written atomically to
+  `CONSOLE_STATE_PATH` (default `console-state.json`), same pattern as `models.mjs`.
 - `src/console-api.mjs` — HTTP handlers for `/v1/admin/*`.
 - `src/proxy.mjs` — `forward()` accepts an optional `identity` and records
   requests/errors/tokens to both the existing global totals and the console
@@ -35,16 +36,24 @@ client ──request + key──▶ server.mjs
 
 ## Key model
 
-Two kinds of client credentials are accepted on normal API routes:
+All client credentials are first-class keys in one registry and share the same
+verification, enable/disable, and per-key statistics:
 
-| Kind | Source | Tracked as |
+| Kind | Source | Registry record |
 |---|---|---|
-| Managed key | Created via `POST /v1/admin/keys` | `console_key:<id>` with per-key stats |
-| Legacy `PROXY_KEY` | `PROXY_KEY` env var | `proxy_key` (aggregate identity, tracked separately) |
+| Built-in key | `PROXY_KEY` env var (config `.cnb.yml`) | id `0`, label `PROXY_KEY`, `builtin: true` |
+| Managed key | Created via `POST /v1/admin/keys` | id `1`, `2`, … |
 
-Managed keys can be deleted or disabled. A disabled or unknown key is rejected
-before any upstream request is made. Both kinds share the same 401/429 failure
-limiter as before.
+The built-in key's hash and display prefix are derived from the environment on
+load (never persisted as a secret); its `enabled` flag and counters persist in
+`console-state.json`, just like a managed key. It appears as a normal row in the
+console and can be disabled/re-enabled, but cannot be deleted — deleting id `0`
+returns 403, and the UI hides the Delete action. Disabling the built-in key
+requires confirmation, because the full value is configured in `.cnb.yml` rather
+than the console and all clients using it are rejected until it is enabled again.
+
+A disabled or unknown key is rejected before any upstream request is made. All
+keys share the same 401/429 failure limiter as before.
 
 ## Admin API
 
@@ -59,12 +68,12 @@ browser console. When `ADMIN_KEY` is unset, management is disabled.
 | `POST` | `/v1/admin/login` | public | Body `{ "secret": "..." }`; sets `console_admin` HttpOnly cookie |
 | `POST` | `/v1/admin/logout` | public | Clears the cookie |
 | `GET` | `/v1/admin/session` | public | `{ authenticated: true/false }` for the page to choose a view |
-| `GET` | `/v1/admin/keys` | admin | List managed keys (id, prefix, label, enabled, stats; no raw key) |
+| `GET` | `/v1/admin/keys` | admin | List all keys including the built-in one (id, prefix, label, builtin, enabled, stats; no raw key) |
 | `POST` | `/v1/admin/keys` | admin | Create a key; body `{ "label": "optional" }`; returns the raw key once |
-| `DELETE` | `/v1/admin/keys/<id>` | admin | Delete a key |
-| `POST` | `/v1/admin/keys/<id>/disable` | admin | Disable a key |
-| `POST` | `/v1/admin/keys/<id>/enable` | admin | Re-enable a key |
-| `GET` | `/v1/admin/stats` | admin | Per-key and `proxy_key` totals |
+| `DELETE` | `/v1/admin/keys/<id>` | admin | Delete a managed key; id `0` returns 403 (built-in) |
+| `POST` | `/v1/admin/keys/<id>/disable` | admin | Disable any key, including the built-in one |
+| `POST` | `/v1/admin/keys/<id>/enable` | admin | Re-enable any key |
+| `GET` | `/v1/admin/stats` | admin | Per-key totals for all keys, including the built-in one |
 
 Bearer and cookie auth coexist, so existing `curl` usage keeps working. The
 cookie stores the admin key verbatim (as chosen for this deployment), is
@@ -92,9 +101,10 @@ curl http://127.0.0.1:9001/v1/admin/stats \
   -H "Authorization: Bearer $ADMIN_KEY"
 ```
 
-Each stats record contains `requests`, `errors`, `prompt_tokens`, and
-`completion_tokens`. `proxy_key` is a synthetic record aggregating all requests
-made with the legacy top-level key.
+Each key record contains `requests`, `errors`, `prompt_tokens`, and
+`completion_tokens`. The built-in `PROXY_KEY` is id `0` in `stats.keys` with
+`builtin: true`, so it is counted exactly like a managed key. Legacy state files
+that stored a separate `proxy_key_totals` object are migrated on load.
 
 ## Statistics source
 
@@ -124,17 +134,18 @@ app served by `console-api.mjs` from `web/`:
 
 - **Sign in** — a password field submits to `/v1/admin/login`; the session is an
   HttpOnly cookie, so page JavaScript never handles the admin key.
-- **Overview** — request and token totals across all identities, plus the
-  separately tracked legacy `PROXY_KEY` line.
+- **Overview** — request and token totals across all keys.
 - **API keys** — create (with a one-time raw key reveal), disable, re-enable,
   and delete (with a confirmation dialog). Per-key counters appear in the table.
+  The built-in `PROXY_KEY` is listed as a normal row (labeled `PROXY_KEY`), can be
+  disabled/re-enabled, but has no Delete action; disabling it asks for confirmation.
 - **Refresh** — reloads both stats and keys.
 
 The interface follows Apple's HIG principles as design guidance translated to
 the web: color roles with verified WCAG AA contrast in both light and dark
 appearances, system font stack, visible keyboard focus, targets at or above the
 desktop minimum, inline errors instead of alerts, and a confirmation dialog only
-for irreversible deletion. `prefers-reduced-motion` disables transitions. Its
+for irreversible deletion or disabling the built-in key. `prefers-reduced-motion` disables transitions. Its
 one characteristic element is a thin status rail that fills on each refresh.
 
 ## Scope and non-goals

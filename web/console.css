@@ -294,13 +294,6 @@ code { font-family: var(--font-mono); font-size: .92em; }
 .row-actions { display: flex; gap: 6px; justify-content: flex-end; }
 .row-actions .btn { min-height: 28px; padding: 3px 9px; font-size: 12px; }
 
-.proxy-key-note {
-  margin-top: 12px;
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;
-  font-size: 13px;
-}
-.proxy-key-note strong { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-
 .app-error {
   color: var(--danger-fg);
   background: var(--danger-bg);

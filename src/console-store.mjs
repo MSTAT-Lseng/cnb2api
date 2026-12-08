@@ -1,15 +1,19 @@
-// Console layer state: managed keys and per-key request/token counters.
+// Console layer state: managed keys, the built-in PROXY_KEY, and counters.
 // JSON-file persisted (same atomic write pattern as models.mjs), zero deps.
 // Layout on disk: { keys: [{ id, key_hash, prefix, enabled, created_at, stats }] }
 // Raw keys are never stored — only a SHA-256 hash plus a short display prefix.
+// The built-in PROXY_KEY (id 0) is a reserved record: its hash/prefix are derived
+// from the environment at load time, while its enabled flag and stats persist.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { config } from './config.mjs';
 import { log } from './log.mjs';
 
+const BUILTIN_ID = 0;
+
 const ZERO_STATS = Object.freeze({ requests: 0, errors: 0, prompt_tokens: 0, completion_tokens: 0 });
 
-let state = null; // { keys: Map<id, record>, ... }
+let state = null; // { keys: Map<id, record>, nextId }
 
 function hashKey(key) {
   return crypto.createHash('sha256').update(key, 'utf8').digest('hex');
@@ -19,32 +23,54 @@ function emptyStats() {
   return { ...ZERO_STATS };
 }
 
+function builtinRecord(saved = {}) {
+  return {
+    id: BUILTIN_ID,
+    // Derived from env, never persisted as a secret.
+    key_hash: hashKey(config.proxyKey),
+    prefix: `${config.proxyKey.slice(0, 8)}…`,
+    label: 'PROXY_KEY',
+    enabled: saved.enabled !== false,
+    builtin: true,
+    created_at: saved.created_at || new Date().toISOString(),
+    stats: { ...ZERO_STATS, ...(saved.stats && typeof saved.stats === 'object' ? saved.stats : {}) },
+  };
+}
+
 function load() {
   if (state) return state;
   const loaded = { keys: new Map(), nextId: 1 };
+  let savedBuiltin = {};
   try {
     const raw = fs.readFileSync(config.consoleStatePath, 'utf8');
     const parsed = JSON.parse(raw);
     for (const k of Array.isArray(parsed?.keys) ? parsed.keys : []) {
       if (!k || typeof k.key_hash !== 'string') continue;
+      if (Number(k.id) === BUILTIN_ID) {
+        savedBuiltin = k;
+        continue; // the built-in record is rebuilt from env below
+      }
       loaded.keys.set(k.id, {
         id: k.id,
         key_hash: k.key_hash,
         prefix: typeof k.prefix === 'string' ? k.prefix : '',
         label: typeof k.label === 'string' ? k.label : '',
         enabled: k.enabled !== false,
+        builtin: false,
         created_at: k.created_at || new Date().toISOString(),
         stats: { ...ZERO_STATS, ...(k.stats && typeof k.stats === 'object' ? k.stats : {}) },
       });
       loaded.nextId = Math.max(loaded.nextId, Number(k.id) + 1);
     }
+    // Legacy layout stored PROXY_KEY totals outside the key list; migrate them.
     if (parsed?.proxy_key_totals && typeof parsed.proxy_key_totals === 'object') {
-      loaded.proxyKeyTotals = { ...ZERO_STATS, ...parsed.proxy_key_totals };
+      savedBuiltin.stats = { ...ZERO_STATS, ...parsed.proxy_key_totals, ...(savedBuiltin.stats || {}) };
     }
     log.info('-', 'console: state loaded', { keys: loaded.keys.size, path: config.consoleStatePath });
   } catch (e) {
     if (e.code !== 'ENOENT') log.warn('-', 'console: state load failed', { err: String(e).slice(0, 160), path: config.consoleStatePath });
   }
+  loaded.keys.set(BUILTIN_ID, builtinRecord(savedBuiltin));
   state = loaded;
   return state;
 }
@@ -56,7 +82,6 @@ function persist() {
       id: k.id, key_hash: k.key_hash, prefix: k.prefix, label: k.label || '',
       enabled: k.enabled, created_at: k.created_at, stats: k.stats,
     })),
-    proxy_key_totals: s.proxyKeyTotals || emptyStats(),
     updated_at: new Date().toISOString(),
   };
   try {
@@ -75,12 +100,27 @@ export function verifyKey(key) {
   if (typeof key !== 'string' || !key) return null;
   const candidate = hashKey(key);
   const s = load();
-  let match = null;
   for (const record of s.keys.values()) {
-    if (record.key_hash === candidate) { match = record; break; }
+    if (record.key_hash === candidate) return record.enabled ? record : null;
   }
-  if (!match || !match.enabled) return null;
-  return match;
+  return null;
+}
+
+// The built-in key is verified by hash just like any managed key, but its
+// credentials (hash/prefix) always come from the current environment.
+export function verifyBuiltinKey(key) {
+  const record = load().keys.get(BUILTIN_ID);
+  if (typeof key !== 'string' || !timingSafeHash(key, record.key_hash)) return null;
+  return record.enabled ? record : null;
+}
+
+function timingSafeHash(key, expected) {
+  const actual = hashKey(key);
+  try {
+    return crypto.timingSafeEqual(Buffer.from(actual, 'hex'), Buffer.from(expected, 'hex'));
+  } catch {
+    return false;
+  }
 }
 
 export function addKey(label = '') {
@@ -93,6 +133,7 @@ export function addKey(label = '') {
     prefix: `${raw.slice(0, 8)}…`,
     label: typeof label === 'string' ? label.slice(0, 120) : '',
     enabled: true,
+    builtin: false,
     created_at: new Date().toISOString(),
     stats: emptyStats(),
   };
@@ -102,9 +143,12 @@ export function addKey(label = '') {
   return { id, key: raw, prefix: record.prefix, enabled: true, created_at: record.created_at };
 }
 
+// Returns 'builtin' when the caller tries to delete the built-in PROXY_KEY,
+// true when a managed key was deleted, false when no key matched.
 export function deleteKey(id) {
   const s = load();
   const numericId = Number(id);
+  if (numericId === BUILTIN_ID) return 'builtin';
   const existed = s.keys.delete(numericId);
   if (existed) persist();
   return existed;
@@ -124,26 +168,16 @@ export function listKeys() {
   return [...s.keys.values()]
     .sort((a, b) => a.id - b.id)
     .map((k) => ({
-      id: k.id, prefix: k.prefix, label: k.label || '', enabled: k.enabled,
-      created_at: k.created_at, stats: { ...k.stats },
+      id: k.id, prefix: k.prefix, label: k.label || '', builtin: !!k.builtin,
+      enabled: k.enabled, created_at: k.created_at, stats: { ...k.stats },
     }));
 }
 
-// Attribute a completed request to a console key (or the special PROXY_KEY
-// identity). `usage` may be null when upstream did not report token counts.
+// Attribute a completed request to a key by id. `usage` may be null when
+// upstream did not report token counts.
 export function recordUsage(identity, { requests = 1, errors = 0, usage = null } = {}) {
   const s = load();
-  let target;
-  let label;
-  if (identity.kind === 'proxy_key') {
-    // Synthetic record for the top-level PROXY_KEY; not stored as a managed key.
-    if (!s.proxyKeyTotals) s.proxyKeyTotals = emptyStats();
-    target = s.proxyKeyTotals;
-    label = 'proxy_key';
-  } else if (identity.kind === 'console_key') {
-    target = s.keys.get(identity.id)?.stats;
-    label = `key:${identity.id}`;
-  }
+  const target = s.keys.get(Number(identity.id))?.stats;
   if (!target) return;
   target.requests += requests;
   target.errors += errors;
@@ -153,7 +187,7 @@ export function recordUsage(identity, { requests = 1, errors = 0, usage = null }
   }
   persist();
   log.info('-', 'console: usage recorded', {
-    identity: label,
+    identity: `key:${identity.id}`,
     requests: target.requests,
     prompt: usage?.prompt_tokens || 0,
     completion: usage?.completion_tokens || 0,
@@ -162,12 +196,11 @@ export function recordUsage(identity, { requests = 1, errors = 0, usage = null }
 
 export function statsSnapshot() {
   const s = load();
-  const perKey = [...s.keys.values()].map((k) => ({
-    id: k.id, prefix: k.prefix, enabled: k.enabled, stats: { ...k.stats },
-  })).sort((a, b) => a.id - b.id);
-  return {
-    keys: perKey,
-    proxy_key: { ...(s.proxyKeyTotals || ZERO_STATS) },
-    generated_at: new Date().toISOString(),
-  };
+  const keys = [...s.keys.values()]
+    .sort((a, b) => a.id - b.id)
+    .map((k) => ({
+      id: k.id, prefix: k.prefix, builtin: !!k.builtin, enabled: k.enabled,
+      stats: { ...k.stats },
+    }));
+  return { keys, generated_at: new Date().toISOString() };
 }

@@ -9,7 +9,7 @@
   const appView = $('app-view');
   const overlay = $('confirm-overlay');
 
-  let pendingDeleteId = null;
+  let pendingAction = null; // { kind: 'delete' | 'disable', id, prefix }
   let lastCreatedKey = '';
 
   function showError(el, message) {
@@ -125,8 +125,7 @@
 
   async function loadStats() {
     const s = await api('/stats');
-    const total = s.proxy_key || {};
-    const own = (s.keys || []).reduce((acc, k) => {
+    const total = (s.keys || []).reduce((acc, k) => {
       acc.requests += k.stats.requests || 0;
       acc.prompt += k.stats.prompt_tokens || 0;
       acc.completion += k.stats.completion_tokens || 0;
@@ -134,12 +133,10 @@
       return acc;
     }, { requests: 0, prompt: 0, completion: 0, errors: 0 });
 
-    $('stat-requests').textContent = formatNumber(total.requests + own.requests);
-    $('stat-prompt').textContent = formatNumber(total.prompt_tokens + own.prompt);
-    $('stat-completion').textContent = formatNumber(total.completion_tokens + own.completion);
-    $('stat-errors').textContent = formatNumber(total.errors + own.errors);
-    $('proxy-key-line').textContent =
-      `${formatNumber(total.requests)} requests · ${formatNumber(total.prompt_tokens)} / ${formatNumber(total.completion_tokens)} tokens`;
+    $('stat-requests').textContent = formatNumber(total.requests);
+    $('stat-prompt').textContent = formatNumber(total.prompt);
+    $('stat-completion').textContent = formatNumber(total.completion);
+    $('stat-errors').textContent = formatNumber(total.errors);
   }
 
   function actionButton(label, disabled = false) {
@@ -192,19 +189,33 @@
       actions.className = 'row-actions';
 
       const toggle = actionButton(key.enabled ? 'Disable' : 'Enable');
-      toggle.addEventListener('click', async () => {
-        try {
-          await api(`/keys/${key.id}/${key.enabled ? 'disable' : 'enable'}`, { method: 'POST' });
-          await loadAll();
-        } catch (e) {
-          showError($('app-error'), e.message);
+      toggle.addEventListener('click', () => {
+        // Disabling the built-in key can cut off every client using it, and the
+        // full value lives in .cnb.yml rather than the console — confirm first.
+        if (key.builtin && key.enabled) {
+          openConfirm({
+            kind: 'disable', id: key.id, prefix: key.prefix,
+            title: 'Disable the built-in key?',
+            body: `${key.prefix} is the PROXY_KEY from .cnb.yml. All clients using it will be rejected until it is enabled again. Enable it here at any time.`,
+            actionLabel: 'Disable key',
+          });
+        } else {
+          applyToggle(key.id, key.enabled);
         }
       });
 
-      const del = actionButton('Delete');
-      del.addEventListener('click', () => openDeleteDialog(key));
-
-      actions.append(toggle, del);
+      actions.appendChild(toggle);
+      // The built-in PROXY_KEY cannot be deleted; don't offer the action.
+      if (!key.builtin) {
+        const del = actionButton('Delete');
+        del.addEventListener('click', () => openConfirm({
+          kind: 'delete', id: key.id, prefix: key.prefix,
+          title: 'Delete this key?',
+          body: `Clients using ${key.prefix} will lose access immediately. This cannot be undone.`,
+          actionLabel: 'Delete key',
+        }));
+        actions.appendChild(del);
+      }
       actionsCell.appendChild(actions);
 
       tr.append(keyCell, labelCell, statusCell, ...statCells, actionsCell);
@@ -256,32 +267,41 @@
     }
   });
 
-  // --- Delete with confirmation ----------------------------------------
+  // --- Confirmation dialog (delete / disable built-in) ------------------
 
-  function openDeleteDialog(key) {
-    pendingDeleteId = key.id;
-    $('confirm-body').textContent =
-      `Clients using ${key.prefix} will lose access immediately. This cannot be undone.`;
+  async function applyToggle(id, enabled) {
+    try {
+      await api(`/keys/${id}/${enabled ? 'disable' : 'enable'}`, { method: 'POST' });
+      await loadAll();
+    } catch (e) {
+      showError($('app-error'), e.message);
+    }
+  }
+
+  function openConfirm(action) {
+    pendingAction = action;
+    $('confirm-title').textContent = action.title;
+    $('confirm-body').textContent = action.body;
+    $('confirm-action-btn').textContent = action.actionLabel;
     overlay.hidden = false;
     $('confirm-cancel-btn').focus();
   }
 
-  function closeDeleteDialog() {
+  function closeConfirm() {
     overlay.hidden = true;
-    pendingDeleteId = null;
+    pendingAction = null;
   }
 
-  $('confirm-cancel-btn').addEventListener('click', closeDeleteDialog);
+  $('confirm-cancel-btn').addEventListener('click', closeConfirm);
   overlay.addEventListener('click', (event) => {
-    if (event.target === overlay) closeDeleteDialog();
+    if (event.target === overlay) closeConfirm();
   });
-  // Keep keyboard focus inside the confirmation dialog while it is open, and
-  // return focus to the app when it closes.
+  // Keep keyboard focus inside the confirmation dialog while it is open.
   document.addEventListener('keydown', (event) => {
     if (overlay.hidden) return;
-    if (event.key === 'Escape') { closeDeleteDialog(); return; }
+    if (event.key === 'Escape') { closeConfirm(); return; }
     if (event.key !== 'Tab') return;
-    const focusable = [ $('confirm-cancel-btn'), $('confirm-delete-btn') ];
+    const focusable = [ $('confirm-cancel-btn'), $('confirm-action-btn') ];
     const current = focusable.indexOf(document.activeElement);
     if (event.shiftKey && current <= 0) {
       event.preventDefault();
@@ -292,19 +312,23 @@
     }
   });
 
-  $('confirm-delete-btn').addEventListener('click', async () => {
-    if (pendingDeleteId === null) return;
-    const id = pendingDeleteId;
-    const btn = $('confirm-delete-btn');
+  $('confirm-action-btn').addEventListener('click', async () => {
+    if (!pendingAction) return;
+    const action = pendingAction;
+    const btn = $('confirm-action-btn');
     btn.disabled = true;
     try {
-      await api(`/keys/${id}`, { method: 'DELETE' });
-      closeDeleteDialog();
-      if (!$('created-key-banner').hidden) $('created-key-banner').hidden = true;
+      if (action.kind === 'delete') {
+        await api(`/keys/${action.id}`, { method: 'DELETE' });
+        if (!$('created-key-banner').hidden) $('created-key-banner').hidden = true;
+      } else if (action.kind === 'disable') {
+        await api(`/keys/${action.id}/disable`, { method: 'POST' });
+      }
+      closeConfirm();
       await loadAll();
     } catch (e) {
       showError($('app-error'), e.message);
-      closeDeleteDialog();
+      closeConfirm();
     } finally {
       btn.disabled = false;
     }

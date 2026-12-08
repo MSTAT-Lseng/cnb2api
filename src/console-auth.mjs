@@ -3,7 +3,7 @@
 // per-key stats. Admin endpoints use a separate ADMIN_KEY and never accept them.
 import crypto from 'node:crypto';
 import { config } from './config.mjs';
-import { verifyKey, verifyBuiltinKey } from './console-store.mjs';
+import { verifyKey, verifyBuiltinKey, isDisabledKey } from './console-store.mjs';
 
 function timingSafeEqual(a, b) {
   try {
@@ -37,7 +37,8 @@ function readCookie(req, name) {
 
 // Authenticate a normal API request. Returns:
 //   { ok: true, identity: { kind: 'console_key', id, prefix, builtin } }
-//   { ok: false } for unknown, disabled, or missing keys.
+//   { ok: false, disabled: true } for a known-but-disabled key.
+//   { ok: false } for unknown or missing keys.
 // The built-in PROXY_KEY is id 0 and is verified/enforced exactly like a managed
 // key, so disabling it in the console takes effect immediately.
 export function authenticateRequest(req) {
@@ -49,6 +50,8 @@ export function authenticateRequest(req) {
   if (record) {
     return { ok: true, identity: { kind: 'console_key', id: record.id, prefix: record.prefix, builtin: !!record.builtin } };
   }
+  // 已存在但被禁用的 key 单独标记，server 层据此返回指定的 402 响应。
+  if (isDisabledKey(key)) return { ok: false, disabled: true };
   return { ok: false };
 }
 

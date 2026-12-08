@@ -55,12 +55,19 @@ function sendAuthFailure(res, auth, reqId, path) {
   return send(res, auth.status, auth.body, h);
 }
 
+// Disabled keys are rejected with the exact upstream-style 402 message so the
+// client sees the same shape it would get from an exhausted-quota response.
+const DISABLED_KEY_MESSAGE = '[EXCEEDING_LIMIT]AI 积分已用尽，请联系根组织管理员提升配额。\nAI credits are exhausted. Contact the root group administrator to extend the quota.';
+
 // Console-layer auth gate: accepts a managed console key or the legacy PROXY_KEY,
 // and shares the sliding-window failure limiter with the old checkAuth path.
-// Returns { ok, identity } on success, or a 401/429 descriptor on failure.
+// Returns { ok, identity } on success, or a 401/402/429 descriptor on failure.
 function consoleAuth(req) {
   const result = authenticateRequest(req);
   if (result.ok) return result;
+  if (result.disabled) {
+    return { ok: false, status: 402, body: { message: DISABLED_KEY_MESSAGE } };
+  }
   return authFailureResponse();
 }
 

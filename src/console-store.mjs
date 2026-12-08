@@ -123,6 +123,17 @@ function timingSafeHash(key, expected) {
   }
 }
 
+// Returns true when the candidate matches a known key that has been disabled.
+// Lets the auth layer answer a disabled key differently from an unknown one.
+export function isDisabledKey(key) {
+  if (typeof key !== 'string' || !key) return false;
+  const candidate = hashKey(key);
+  for (const record of load().keys.values()) {
+    if (record.key_hash === candidate && !record.enabled) return true;
+  }
+  return false;
+}
+
 export function addKey(label = '') {
   const s = load();
   const raw = crypto.randomBytes(24).toString('hex');

@@ -53,7 +53,11 @@ requires confirmation, because the full value is configured in `.cnb.yml` rather
 than the console and all clients using it are rejected until it is enabled again.
 
 A disabled or unknown key is rejected before any upstream request is made. All
-keys share the same 401/429 failure limiter as before.
+keys share the same 401/429 failure limiter as before, with one exception: a key
+that exists but is **disabled** is rejected with HTTP 402 and the exact body
+`{"message":"[EXCEEDING_LIMIT]AI 积分已用尽，请联系根组织管理员提升配额。\nAI credits are exhausted. Contact the root group administrator to extend the quota."}`
+(the same shape as an exhausted-quota upstream error). Unknown keys still return
+401 and count toward the failure limiter; disabled keys bypass that limiter.
 
 ## Admin API
 

@@ -5,6 +5,24 @@ import { aggregate } from './sse.mjs';
 import { record as recordUsage } from './usage.mjs';
 import { observe as observeModel } from './models.mjs';
 import { prepareOutbound, foldSystemIntoUser, obfuscateNonUser } from './neutralize.mjs';
+import { recordUsage as recordConsoleUsage } from './console-store.mjs';
+
+// One recorder per forward call: feeds the existing global per-boot totals and,
+// when a console identity is supplied, the per-key console counters. Both are
+// updated at the same points so they cannot drift apart.
+function makeRecorder(identity) {
+  return (u = {}) => {
+    recordUsage(u);
+    if (identity) {
+      const hasTokens = !!(u.prompt || u.completion);
+      recordConsoleUsage(identity, {
+        requests: u.requests ?? 1,
+        errors: u.errors ?? 0,
+        usage: hasTokens ? { prompt_tokens: u.prompt || 0, completion_tokens: u.completion || 0 } : null,
+      });
+    }
+  };
+}
 
 // 出站请求剥除思考开关：带 reasoning_effort 等思考参数时上游路由到 thinking 变体，
 // 而该变体把推理阶段也计入 max_tokens——推理吃满预算后 finish_reason=length、
@@ -20,7 +38,8 @@ function stripReasoningTriggers(payload) {
   return out;
 }
 
-export async function forward({ reqId, payload, wantStream, res, transform }) {
+export async function forward({ reqId, payload, wantStream, res, transform, identity = null }) {
+  const record = makeRecorder(identity);
   // transform（可选）：Anthropic /v1/messages 适配挂载点。
   //   payload   已是 OpenAI 格式（server.mjs 侧完成 Messages→OpenAI 转换）
   //   stream.feed(openChunkObj) 逐 chunk 转换，返回待写事件数组（[] = 无输出）
@@ -69,7 +88,7 @@ export async function forward({ reqId, payload, wantStream, res, transform }) {
       // res 已死 = 客户端先断开触发 abort（正常行为），请求未产生上游结果，不计 errors
       if (res.writableEnded || res.destroyed) return { handled: true, status: null };
       // res 仍活 = 纯上游侧连接故障（超时 or 拒绝），计入 errors：看板最该暴露的信号
-      recordUsage({ errors: 1 });
+      record({ errors: 1 });
       if (ac.signal.aborted) {
         log.warn(reqId, 'upstream connect timeout', { ms: config.upstreamTimeoutMs });
         return { handled: false, status: 504, body: { error: { message: 'upstream connect timeout' } } };
@@ -92,7 +111,7 @@ export async function forward({ reqId, payload, wantStream, res, transform }) {
       continue;
     }
     log.warn(reqId, 'upstream error', { status: up.status, preview: t.slice(0, 200) });
-    recordUsage({ errors: 1 }); // 上游 HTTP 错误（配额耗尽 402/网关 5xx/风控 11128 等）计入 errors
+    record({ errors: 1 }); // 上游 HTTP 错误（配额耗尽 402/网关 5xx/风控 11128 等）计入 errors
     return { handled: false, status: up.status, body: safeJsonOrText(t) };
   }
 
@@ -184,7 +203,7 @@ export async function forward({ reqId, payload, wantStream, res, transform }) {
     } finally {
       clearTimeout(idle);
     }
-    recordUsage({
+    record({
       prompt: usage?.prompt_tokens || 0,
       completion: usage?.completion_tokens || 0,
       // 客户端主动断开是正常行为，不算错误；只有上游流故障（stall/异常，ok 未置位且非 clientGone）才计
@@ -202,13 +221,13 @@ export async function forward({ reqId, payload, wantStream, res, transform }) {
   } catch (e) {
     clearTimeout(idleTimer);
     // res 已死 = 客户端先断导致的读取消（abort 上游止损），不计 errors
-    if (!(res.writableEnded || res.destroyed)) recordUsage({ errors: 1 });
+    if (!(res.writableEnded || res.destroyed)) record({ errors: 1 });
     return { handled: false, status: 504, body: { error: { message: 'upstream stream timeout' } } };
   }
   clearTimeout(idleTimer);
   const body = aggregate(text);
   if (body.model) observeModel(body.model); // 嗅探上游真实模型名（非流式聚合结果里的 model）
-  recordUsage({ prompt: body.usage.prompt_tokens || 0, completion: body.usage.completion_tokens || 0 });
+  record({ prompt: body.usage.prompt_tokens || 0, completion: body.usage.completion_tokens || 0 });
   log.info(reqId, 'chat done', { ms: Date.now() - started, out: body.usage.completion_tokens });
   if (transform) return { handled: false, status: 200, body: transform.response(body) };
   return { handled: false, status: 200, body };

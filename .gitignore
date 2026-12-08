@@ -5,3 +5,5 @@ __pycache__/
 *.pyc
 models-state.json
 models-state.json.tmp
+console-state.json
+console-state.json.tmp

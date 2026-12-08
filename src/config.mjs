@@ -39,6 +39,10 @@ export const config = {
   blockRetry: process.env.PROXY_BLOCK_RETRY !== '0',
   authFailWindowMs: 60_000,
   authFailMax: 10,
+  // Console layer (see docs/CONSOLE.md). ADMIN_KEY is optional: when unset,
+  // /v1/admin/* is disabled and only PROXY_KEY passthrough remains available.
+  adminKey: process.env.ADMIN_KEY || '',
+  consoleStatePath: process.env.CONSOLE_STATE_PATH || 'console-state.json',
   upstreamUrl: '',
 };
 

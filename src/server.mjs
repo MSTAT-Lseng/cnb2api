@@ -1,12 +1,14 @@
 // http server + 路由
 import http from 'node:http';
 import { config } from './config.mjs';
-import { checkAuth } from './auth.mjs';
+import { authFailureResponse } from './auth.mjs';
 import { forward } from './proxy.mjs';
 import { log, newReqId } from './log.mjs';
 import { snapshot as usageSnapshot } from './usage.mjs';
 import { list as listModels } from './models.mjs';
 import { fromAnthropicRequest, toAnthropicResponse, AnthropicStream, countTokensEstimate, frame, ProtocolError } from './anthropic.mjs';
+import { authenticateRequest } from './console-auth.mjs';
+import { handleAdmin } from './console-api.mjs';
 
 function send(res, status, body, extraHeaders = {}) {
   if (res.writableEnded || res.destroyed) return;
@@ -53,6 +55,15 @@ function sendAuthFailure(res, auth, reqId, path) {
   return send(res, auth.status, auth.body, h);
 }
 
+// Console-layer auth gate: accepts a managed console key or the legacy PROXY_KEY,
+// and shares the sliding-window failure limiter with the old checkAuth path.
+// Returns { ok, identity } on success, or a 401/429 descriptor on failure.
+function consoleAuth(req) {
+  const result = authenticateRequest(req);
+  if (result.ok) return result;
+  return authFailureResponse();
+}
+
 // OpenAI 形态错误体 → Anthropic error envelope（/v1/messages 专用；上游透传体只有 error.message 可靠）
 function anthropicError(status, body) {
   const message = body?.error?.message || `upstream error (HTTP ${status})`;
@@ -89,14 +100,14 @@ async function readJsonBody(req, res, reqId, { envelope = false } = {}) {
 }
 
 async function handleChatCompletions(req, res, reqId) {
-  const auth = checkAuth(req);
+  const auth = consoleAuth(req);
   if (!auth.ok) return sendAuthFailure(res, auth, reqId, req.url);
 
   const parsed = await readJsonBody(req, res, reqId);
   if (parsed === null) return;
 
   const wantStream = parsed.stream === true;
-  const out = await forward({ reqId, payload: parsed, wantStream, res });
+  const out = await forward({ reqId, payload: parsed, wantStream, res, identity: auth.identity });
   if (out.handled) return; // 流式：proxy.mjs 已写完响应
   return send(res, out.status, out.body);
 }
@@ -111,6 +122,13 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'OPTIONS') return send(res, 204, '');
 
+    // Console admin API (ADMIN_KEY required). Routed before auth so it can use
+    // its own credential and never accept managed/business keys.
+    const pathname = (req.url || '').split('?')[0];
+    if (pathname.startsWith('/v1/admin')) {
+      if (await handleAdmin(req, res, pathname)) return;
+    }
+
     if (req.url === '/health') {
       // /health is unauthenticated by design (probing): it must leak nothing
       // about where the proxy lives — no repo identity here.
@@ -120,14 +138,14 @@ const server = http.createServer(async (req, res) => {
     // token usage snapshot (auth required). Expose it for external sync/monitoring
     // if you want; totals are per-boot in-memory and reset on restart.
     if (req.url === '/usage') {
-      const auth = checkAuth(req);
+      const auth = consoleAuth(req);
       if (!auth.ok) return sendAuthFailure(res, auth, reqId, req.url);
       return send(res, 200, usageSnapshot());
     }
 
     if (req.url === '/v1/models' || req.url === '/models') {
       // 模型列表需要鉴权（key 不对同样计失败）；health 保持免鉴权供探测
-      const auth = checkAuth(req);
+      const auth = consoleAuth(req);
       if (!auth.ok) return sendAuthFailure(res, auth, reqId, req.url);
       // 优先返回嗅探到的上游真实模型名；尚无样本时回退 PROXY_MODELS（见 models.mjs）
       return send(res, 200, { object: 'list', data: listModels().map((id) => ({ id, object: 'model', owned_by: 'cnb' })) });
@@ -142,7 +160,7 @@ const server = http.createServer(async (req, res) => {
 
     // Anthropic Messages 协议（claude code 直连）：翻译成上游 OpenAI 端点
     if (req.method === 'POST' && req.url.split('?')[0].endsWith('/messages/count_tokens')) {
-      const auth = checkAuth(req);
+      const auth = consoleAuth(req);
       if (!auth.ok) return sendAuthFailure(res, auth, reqId, req.url);
       const bodyRes = await readJsonBody(req, res, reqId, { envelope: true });
       if (!bodyRes) return; // 错误响应已写
@@ -150,7 +168,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && req.url.split('?')[0].endsWith('/messages')) {
-      const auth = checkAuth(req);
+      const auth = consoleAuth(req);
       if (!auth.ok) return sendAuthFailure(res, auth, reqId, req.url);
 
       const anthropicBody = await readJsonBody(req, res, reqId, { envelope: true });
@@ -177,7 +195,7 @@ const server = http.createServer(async (req, res) => {
         response: (body) => toAnthropicResponse(body, { model: clientModel, requestId }),
       };
 
-      const out = await forward({ reqId, payload: openaiPayload, wantStream, res, transform });
+      const out = await forward({ reqId, payload: openaiPayload, wantStream, res, transform, identity: auth.identity });
       if (out.handled) return; // 流式已写完
       // 非流式：成功 → Messages；上游错误 → 包 Anthropic error envelope
       if (out.status >= 400) return send(res, out.status, anthropicError(out.status, out.body));

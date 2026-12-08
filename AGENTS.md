@@ -18,4 +18,5 @@ Collaboration rules for this repository:
 - Tests live in `test/` (`node:test`, mock upstream via `UPSTREAM_OVERRIDE`). Do not run them — static review only, see rule 3.
 - Entry point: `src/server.mjs` (`npm start`). Workspace boot/self-registration: `deploy/start.sh`.
 - Invariants: fail-fast on missing `PROXY_KEY`/`CNB_TOKEN`; `src/neutralize.mjs` is the single outbound chokepoint shared by both protocol stacks; never insert zero-width characters into file-path contexts; do not synthesize a system message by default.
+- Console layer (`/v1/admin/*` + per-key auth/stats) is described in [docs/CONSOLE.md](docs/CONSOLE.md).
 - Details: [docs/DESIGN.md](docs/DESIGN.md) for architecture; [docs/AGENT_NOTES.md](docs/AGENT_NOTES.md) for the current module/route map and invariants.

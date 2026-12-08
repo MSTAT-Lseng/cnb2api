@@ -185,6 +185,8 @@ npm run quota                 # or: npx cnb2api-quota
 | `PROXY_SYNTHETIC_SYSTEM` | `0` | Prepend a neutral system message when the request has none. Off by default (it changes prompt semantics). |
 | `REGISTER_URL` | — (optional) | Relay `/ops/register` endpoint for self-registration. |
 | `REG_TOKEN` | — (optional) | Shared secret for self-registration. |
+| `ADMIN_KEY` | — (optional) | Credential for the console admin API (`/v1/admin/*`). Unset disables the admin API. See [docs/CONSOLE.md](docs/CONSOLE.md). |
+| `CONSOLE_STATE_PATH` | `console-state.json` | Path to the JSON file storing managed keys and per-key stats. |
 
 ---
 

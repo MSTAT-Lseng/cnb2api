@@ -23,10 +23,14 @@ Do not run tests or hit the real API during verification — static review only
 | `neutralize.mjs` | Single outbound chokepoint: phrase table rewrites, zero-width-space identity obfuscation (path contexts skipped), `developer`→`system` + system hoisting, and the 11128 fallback shapes. |
 | `proxy.mjs` | Upstream forwarding for both protocols: strip reasoning triggers, forced `stream:true`, abort/timeout handling, 11128 retry ladder, SSE passthrough with idle watchdog, non-stream aggregation, model/usage recording. |
 | `anthropic.mjs` | Anthropic Messages ⇄ OpenAI translation: request/response conversion, stateful streaming event machine, `count_tokens` estimate (~4 chars/token), SSE frame serialization. |
-| `server.mjs` | HTTP server, CORS, routing, body limit (4 MiB), JSON validation, auth, graceful shutdown (`SIGTERM`/`SIGINT`). |
+| `server.mjs` | HTTP server, CORS, routing, body limit (4 MiB), JSON validation, console-layer auth, graceful shutdown (`SIGTERM`/`SIGINT`). |
+| `console-auth.mjs` | Two-tier auth for normal API routes: managed console keys or `PROXY_KEY`; shares the sliding-window failure limiter. Admin auth uses `ADMIN_KEY` only. |
+| `console-store.mjs` | Managed key registry (SHA-256 hash + short prefix, no raw keys), JSON-file persistence, and per-key / proxy_key counters. |
+| `console-api.mjs` | `/v1/admin/*` handlers (key CRUD, disable/enable, stats, UI placeholder). |
 
 Note: `docs/DESIGN.md` lists an older, smaller module set and omits
-`anthropic.mjs` and `usage.mjs`; this file is the current map.
+`anthropic.mjs`, `usage.mjs`, and the `console-*.mjs` modules; this file is the
+current map. See `docs/CONSOLE.md` for the console layer.
 
 ## 2. HTTP routes (`src/server.mjs`)
 
@@ -39,7 +43,12 @@ Note: `docs/DESIGN.md` lists an older, smaller module set and omits
 | `POST /v1/chat/completions` (any path ending in it) | yes | OpenAI passthrough via `forward()`. |
 | `POST /v1/messages/count_tokens` | yes | Rough token estimate via `countTokensEstimate()`. |
 | `POST /v1/messages` | yes | Anthropic Messages: `fromAnthropicRequest` → `forward` with transform → `toAnthropicResponse` / `AnthropicStream`. |
+| `/v1/admin/*` | `ADMIN_KEY` | Console management API; see `docs/CONSOLE.md` for the endpoint list. Routed before general auth. |
 | anything else | — | 404. |
+
+Normal API routes accept either a managed console key or `PROXY_KEY` (the
+console-auth gate); the legacy `checkAuth()` still exists in `auth.mjs` but is
+no longer used by `server.mjs`.
 
 Handler crashes are caught and returned as 500; every request logs one line in
 `finally`. `readJsonBody` rejects null, primitives, and arrays (not just
@@ -87,7 +96,7 @@ invalid JSON) with 400, in both OpenAI and Anthropic error shapes.
 
 Required: `PROXY_KEY`, `CNB_TOKEN` (pipeline-injected), plus `CNB_REPO_SLUG`/`CNB_BUILD_REPO` for the upstream URL.
 
-Optional (defaults): `PROXY_PORT=9001`, `PROXY_MODELS` (fallback list), `PROXY_MODELS_STATE=models-state.json`, `PROXY_UPSTREAM_TIMEOUT_MS=15000`, `PROXY_IDLE_TIMEOUT_MS=300000`, `PROXY_NEUTRALIZE=1`, `PROXY_NEUTRALIZE_AGGRESSIVE=0`, `PROXY_ENSURE_SYSTEM=1`, `PROXY_SYNTHETIC_SYSTEM=0`, `PROXY_BLOCK_RETRY=1`, `REGISTER_URL`, `REG_TOKEN`.
+Optional (defaults): `PROXY_PORT=9001`, `PROXY_MODELS` (fallback list), `PROXY_MODELS_STATE=models-state.json`, `PROXY_UPSTREAM_TIMEOUT_MS=15000`, `PROXY_IDLE_TIMEOUT_MS=300000`, `PROXY_NEUTRALIZE=1`, `PROXY_NEUTRALIZE_AGGRESSIVE=0`, `PROXY_ENSURE_SYSTEM=1`, `PROXY_SYNTHETIC_SYSTEM=0`, `PROXY_BLOCK_RETRY=1`, `REGISTER_URL`, `REG_TOKEN`, `ADMIN_KEY` (unset = admin API disabled), `CONSOLE_STATE_PATH=console-state.json`.
 
 Full descriptions live in `README.md` (Configuration table), `.env.example`, and `docs/SETUP.md`. Numeric timeouts must be positive finite numbers — `config.mjs` fails fast on `NaN` (which would otherwise become a 0 ms timeout).
 

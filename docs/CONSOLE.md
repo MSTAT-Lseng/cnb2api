@@ -152,6 +152,9 @@ desktop minimum, inline errors instead of alerts, and a confirmation dialog only
 for irreversible deletion or disabling the built-in key. `prefers-reduced-motion` disables transitions. Its
 one characteristic element is a thin status rail that fills on each refresh.
 
+On touch devices, the sign-in and key label fields use 16px text to prevent
+Safari from zooming on focus without disabling pinch-to-zoom.
+
 ## Scope and non-goals
 
 - No per-key rate limits, quotas, or spend caps — only enable/disable and

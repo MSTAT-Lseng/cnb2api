@@ -328,6 +328,11 @@ code { font-family: var(--font-mono); font-size: .92em; }
 
 /* --- Responsive -------------------------------------------------------- */
 
+/* Avoid iOS Safari's focus zoom in both portrait and landscape. */
+@media (any-pointer: coarse) {
+  .field input { font-size: 16px; }
+}
+
 @media (max-width: 720px) {
   .topbar { padding: 0 16px; }
   .content { padding: 20px 16px 40px; }
